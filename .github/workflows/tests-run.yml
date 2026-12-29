@@ -1,0 +1,56 @@
+name: Tests
+on:
+  pull_request:
+    branches: [ "master" ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Verify Docker
+        run: docker info
+      - name: Trust HTTPS development certificate
+        env:
+          WSL_INTEROP: ""
+        run: |
+          mkdir -p "$HOME/.aspnet/dev-certs/trust"
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
+          echo "SSL_CERT_DIR=$SSL_CERT_DIR" >> "$GITHUB_ENV"
+          dotnet dev-certs https --clean
+          EXIT_CODE=0
+          dotnet dev-certs https --trust || EXIT_CODE=$?
+          if [ "$EXIT_CODE" -ne 0 ] && [ "$EXIT_CODE" -ne 4 ]; then
+            echo "dotnet dev-certs https --trust failed with exit code $EXIT_CODE"
+            exit "$EXIT_CODE"
+          fi
+          dotnet dev-certs https --check --trust
+      - name: Restore
+        run: dotnet restore Tests/Tests.csproj
+      - name: Run Tests
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          DOTNET_ENVIRONMENT: Development
+          DOTNET_LAUNCH_PROFILE: http
+          ASPIRE_ALLOW_UNSECURED_TRANSPORT: "true"
+          ASPIRE_DEVELOPER_CERTIFICATE_DEFAULT_HTTPS_TERMINATION: "false"
+        run: >
+          dotnet test Tests/Tests.csproj
+          --configuration Release
+          --no-restore
+          --logger "trx;LogFileName=tests.trx"
+          --results-directory TestResults
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
+          if-no-files-found: ignore
